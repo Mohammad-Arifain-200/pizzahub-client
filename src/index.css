@@ -1,0 +1,76 @@
+@import "tailwindcss";
+@custom-variant dark (&:where(.dark, .dark *));
+
+@layer base {
+  :root {
+    --bg-canvas: #f6f3ec;
+    --bg-surface: #ffffff;
+    --bg-muted: #ede8df;
+    --ink-primary: #1b1918;
+    --ink-secondary: #57534e;
+    --accent-primary: #ea6428;
+    --accent-hover: #d55218;
+  }
+
+  .dark {
+    --bg-canvas: #120f0d;
+    --bg-surface: #191513;
+    --bg-muted: #221d1a;
+    --ink-primary: #f5f3ee;
+    --ink-secondary: #a8a29e;
+    --accent-primary: #ea6428;
+    --accent-hover: #d55218;
+  }
+
+  html {
+    scroll-behavior: smooth;
+  }
+
+  body {
+    font-family: 'Plus Jakarta Sans', -apple-system, BlinkMacSystemFont, sans-serif;
+    background-color: var(--bg-canvas);
+    color: var(--ink-primary);
+    transition: background-color 180ms ease, color 180ms ease;
+  }
+}
+
+.font-display {
+  font-family: 'Oswald', sans-serif;
+}
+
+.font-mono-tabular {
+  font-family: 'JetBrains Mono', monospace;
+  font-variant-numeric: tabular-nums;
+}
+
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
+}
+
+/* Unified Texture for Light & Dark Mode across the entire site */
+.bg-stone-texture {
+  background-color: #f6f3ec;
+  background-image:
+    radial-gradient(rgba(27, 25, 24, 0.04) 1px, transparent 0),
+    radial-gradient(rgba(234, 100, 40, 0.04) 1px, transparent 0);
+  background-size: 26px 26px;
+  background-position: 0 0, 13px 13px;
+}
+
+.dark .bg-stone-texture,
+.bg-charcoal-texture {
+  background-color: #120f0d;
+  background-image:
+    radial-gradient(rgba(255, 255, 255, 0.03) 1px, transparent 0),
+    radial-gradient(rgba(234, 100, 40, 0.035) 1px, transparent 0);
+  background-size: 26px 26px;
+  background-position: 0 0, 13px 13px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+  }
+}
