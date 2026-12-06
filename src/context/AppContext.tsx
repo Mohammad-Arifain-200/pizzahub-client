@@ -14,6 +14,8 @@ import {
 
 const THEME_STORAGE_KEY = 'pizzahub_theme_v1';
 const AUTH_TOKEN_STORAGE_KEY = 'pizzahub_auth_token_v1';
+const MENU_CACHE_KEY = 'pizzahub_menu_cache_v1';
+const REVIEWS_CACHE_KEY = 'pizzahub_reviews_cache_v1';
 
 function loadInitialTheme(): 'light' | 'dark' {
   try {
@@ -29,6 +31,15 @@ function loadStoredAuthToken(): string | null {
     return val && val.trim() ? val.trim() : null;
   } catch {
     return null;
+  }
+}
+
+function loadCachedJson<T>(key: string, fallback: T): T {
+  try {
+    const raw = localStorage.getItem(key);
+    return raw ? (JSON.parse(raw) as T) : fallback;
+  } catch {
+    return fallback;
   }
 }
 
@@ -174,10 +185,10 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   const [authReady, setAuthReady] = useState(false);
   const [currentUser, setCurrentUser] = useState<User | null>(null);
   const [users, setUsers] = useState<User[]>([]);
-  const [menuItems, setMenuItems] = useState<MenuItem[]>([]);
+  const [menuItems, setMenuItems] = useState<MenuItem[]>(() => loadCachedJson(MENU_CACHE_KEY, []));
   const [orders, setOrders] = useState<Order[]>([]);
   const [transactions, setTransactions] = useState<Transaction[]>([]);
-  const [reviews, setReviews] = useState<Review[]>([]);
+  const [reviews, setReviews] = useState<Review[]>(() => loadCachedJson(REVIEWS_CACHE_KEY, []));
   const [favorites, setFavorites] = useState<string[]>([]);
   const [toasts, setToasts] = useState<ToastMessage[]>([]);
   const [locationState, setLocationState] = useState(() => ({
@@ -193,6 +204,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   }, []);
   const currentUserRef = useRef<User | null>(null);
   currentUserRef.current = currentUser;
+  const publicMenuPromiseRef = useRef<Promise<void> | null>(null);
 
   useEffect(() => {
     try {
@@ -331,26 +343,40 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   );
 
   const refreshPublicMenu = useCallback(async () => {
-    let [menuRes, revRes] = await Promise.all([
-      apiFetch<{ items?: MenuItem[] }>('/api/menu?limit=100'),
-      apiFetch<{ reviews?: Review[] }>('/api/menu/reviews'),
-    ]);
-    if (!menuRes.ok) {
-      await new Promise((resolve) => setTimeout(resolve, 450));
-      menuRes = await apiFetch<{ items?: MenuItem[] }>('/api/menu?limit=100');
-    }
-    if (menuRes.ok && menuRes.data?.items) {
-      const items = menuRes.data.items;
-      setMenuItems((prev) => {
-        const nonApprovedMine = prev.filter((p) => p.status !== 'approved');
-        const approvedIds = new Set(items.map((i) => i.id));
-        const kept = nonApprovedMine.filter((p) => !approvedIds.has(p.id));
-        return [...items, ...kept];
-      });
-    }
-    if (revRes.ok && revRes.data?.reviews) {
-      setReviews(revRes.data.reviews);
-    }
+    if (publicMenuPromiseRef.current) return publicMenuPromiseRef.current;
+
+    publicMenuPromiseRef.current = (async () => {
+      let [menuRes, revRes] = await Promise.all([
+        apiFetch<{ items?: MenuItem[] }>('/api/menu?limit=100'),
+        apiFetch<{ reviews?: Review[] }>('/api/menu/reviews'),
+      ]);
+      if (!menuRes.ok) {
+        await new Promise((resolve) => setTimeout(resolve, 450));
+        menuRes = await apiFetch<{ items?: MenuItem[] }>('/api/menu?limit=100');
+      }
+      if (menuRes.ok && menuRes.data?.items) {
+        const items = menuRes.data.items;
+        try {
+          localStorage.setItem(MENU_CACHE_KEY, JSON.stringify(items));
+        } catch {}
+        setMenuItems((prev) => {
+          const nonApprovedMine = prev.filter((p) => p.status !== 'approved');
+          const approvedIds = new Set(items.map((i) => i.id));
+          const kept = nonApprovedMine.filter((p) => !approvedIds.has(p.id));
+          return [...items, ...kept];
+        });
+      }
+      if (revRes.ok && revRes.data?.reviews) {
+        try {
+          localStorage.setItem(REVIEWS_CACHE_KEY, JSON.stringify(revRes.data.reviews));
+        } catch {}
+        setReviews(revRes.data.reviews);
+      }
+    })().finally(() => {
+      publicMenuPromiseRef.current = null;
+    });
+
+    return publicMenuPromiseRef.current;
   }, [apiFetch]);
 
   const refreshRoleData = useCallback(
