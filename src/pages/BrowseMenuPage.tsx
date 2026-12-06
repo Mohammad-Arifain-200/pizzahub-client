@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   ArrowUpDown,
   ChevronLeft,
@@ -29,6 +29,77 @@ interface MenuQueryResponse {
   locations: string[];
 }
 
+const PAGE_LIMIT = 8;
+
+function filterAndSortApprovedItems(
+  approved: MenuItem[],
+  reviews: ReturnType<typeof useApp>['reviews'],
+  opts: {
+    search: string;
+    category: string;
+    locationFilter: string;
+    sortBy: 'featured' | 'price_asc' | 'price_desc' | 'rating_desc';
+    page: number;
+  }
+) {
+  const counts: Record<string, number> = { All: approved.length };
+  for (const cat of PIZZA_CATEGORIES) {
+    counts[cat.name] = approved.filter((m) => m.category === cat.name).length;
+  }
+
+  const q = opts.search.trim().toLowerCase();
+  const filtered = approved.filter((m) => {
+    if (opts.category !== 'All' && m.category !== opts.category) return false;
+    if (
+      opts.locationFilter !== 'All' &&
+      m.location.toLowerCase() !== opts.locationFilter.toLowerCase()
+    ) {
+      return false;
+    }
+    if (q) {
+      return (
+        m.itemName.toLowerCase().includes(q) ||
+        m.vendorName.toLowerCase().includes(q) ||
+        m.description.toLowerCase().includes(q) ||
+        m.category.toLowerCase().includes(q) ||
+        m.location.toLowerCase().includes(q)
+      );
+    }
+    return true;
+  });
+
+  const getRating = (item: MenuItem) => {
+    const revs = reviews.filter((r) => r.itemId === item.id);
+    if (revs.length > 0) {
+      return revs.reduce((sum, r) => sum + r.rating, 0) / revs.length;
+    }
+    return item.avgRating ?? 4.8;
+  };
+
+  filtered.sort((a, b) => {
+    if (opts.sortBy === 'price_asc') return a.price - b.price;
+    if (opts.sortBy === 'price_desc') return b.price - a.price;
+    if (opts.sortBy === 'rating_desc') return getRating(b) - getRating(a);
+    if (a.vendorPlan === 'premium' && b.vendorPlan !== 'premium') return -1;
+    if (a.vendorPlan !== 'premium' && b.vendorPlan === 'premium') return 1;
+    return new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime();
+  });
+
+  const nextTotal = filtered.length;
+  const nextTotalPages = Math.max(1, Math.ceil(nextTotal / PAGE_LIMIT));
+  const safePage = Math.min(opts.page, nextTotalPages);
+  const start = (safePage - 1) * PAGE_LIMIT;
+  const locs = approved.map((m) => m.location).filter(Boolean);
+
+  return {
+    items: filtered.slice(start, start + PAGE_LIMIT),
+    total: nextTotal,
+    totalPages: nextTotalPages,
+    categoryCounts: counts,
+    locations: locs.length > 0 ? Array.from(new Set([...LOCATIONS_LIST, ...locs])) : LOCATIONS_LIST,
+  };
+}
+
 export function BrowseMenuPage() {
   const { apiFetch, menuItems, reviews, queryString, navigate, currentUser, addToast } = useApp();
 
@@ -41,14 +112,38 @@ export function BrowseMenuPage() {
   );
   const [page, setPage] = useState(1);
 
-  const [items, setItems] = useState<MenuItem[]>([]);
-  const [total, setTotal] = useState(0);
-  const [totalPages, setTotalPages] = useState(1);
-  const [categoryCounts, setCategoryCounts] = useState<Record<string, number>>({});
-  const [serverLocations, setServerLocations] = useState<string[]>(LOCATIONS_LIST);
-  const [isLoading, setIsLoading] = useState(true);
+  const initialApproved = useMemo(
+    () => menuItems.filter((m) => m.status === 'approved'),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    []
+  );
+  const initialSnapshot = useMemo(
+    () =>
+      filterAndSortApprovedItems(initialApproved, reviews, {
+        search: initialParams.get('search') || '',
+        category: initialParams.get('category') || 'All',
+        locationFilter: initialParams.get('location') || 'All',
+        sortBy: 'featured',
+        page: 1,
+      }),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    []
+  );
+
+  const [items, setItems] = useState<MenuItem[]>(initialSnapshot.items);
+  const [total, setTotal] = useState(initialSnapshot.total);
+  const [totalPages, setTotalPages] = useState(initialSnapshot.totalPages);
+  const [categoryCounts, setCategoryCounts] = useState<Record<string, number>>(
+    initialSnapshot.categoryCounts
+  );
+  const [serverLocations, setServerLocations] = useState<string[]>(initialSnapshot.locations);
+  const [isLoading, setIsLoading] = useState(initialApproved.length === 0);
   const [fetchError, setFetchError] = useState('');
   const [reloadSeq, setReloadSeq] = useState(0);
+
+  const prevSearchTrimmedRef = useRef(search.trim());
+  const hasRenderedItemsRef = useRef(initialSnapshot.items.length > 0);
+  hasRenderedItemsRef.current = items.length > 0;
 
   useEffect(() => {
     const params = new URLSearchParams(queryString);
@@ -60,16 +155,40 @@ export function BrowseMenuPage() {
 
   useEffect(() => {
     let active = true;
-    const timer = setTimeout(async () => {
-      setIsLoading(true);
+    const trimmedSearch = search.trim();
+    const searchChanged = trimmedSearch !== prevSearchTrimmedRef.current;
+    prevSearchTrimmedRef.current = trimmedSearch;
+
+    const approvedNow = menuItems.filter((m) => m.status === 'approved');
+    if (approvedNow.length > 0 && !hasRenderedItemsRef.current) {
+      const instant = filterAndSortApprovedItems(approvedNow, reviews, {
+        search,
+        category,
+        locationFilter,
+        sortBy,
+        page,
+      });
+      setItems(instant.items);
+      setTotal(instant.total);
+      setTotalPages(instant.totalPages);
+      setCategoryCounts(instant.categoryCounts);
+      setServerLocations(instant.locations);
+      setIsLoading(false);
+    }
+
+    const runFetch = async () => {
+      if (!hasRenderedItemsRef.current && approvedNow.length === 0) {
+        setIsLoading(true);
+      }
       setFetchError('');
+
       const params = new URLSearchParams();
-      if (search.trim()) params.set('search', search.trim());
+      if (trimmedSearch) params.set('search', trimmedSearch);
       if (category !== 'All') params.set('category', category);
       if (locationFilter !== 'All') params.set('location', locationFilter);
       params.set('sort', sortBy);
       params.set('page', String(page));
-      params.set('limit', '8');
+      params.set('limit', String(PAGE_LIMIT));
 
       let res = await apiFetch<MenuQueryResponse>(`/api/menu?${params.toString()}`);
       if (!active) return;
@@ -90,64 +209,31 @@ export function BrowseMenuPage() {
           setServerLocations(Array.from(new Set([...LOCATIONS_LIST, ...res.data.locations])));
         }
       } else {
-        // Fallback to already-hydrated approved menu items if transient network issue occurs
         const approved = menuItems.filter((m) => m.status === 'approved');
         if (approved.length > 0) {
-          const counts: Record<string, number> = { All: approved.length };
-          for (const cat of PIZZA_CATEGORIES) {
-            counts[cat.name] = approved.filter((m) => m.category === cat.name).length;
-          }
-          const q = search.trim().toLowerCase();
-          const filtered = approved.filter((m) => {
-            if (category !== 'All' && m.category !== category) return false;
-            if (locationFilter !== 'All' && m.location.toLowerCase() !== locationFilter.toLowerCase()) {
-              return false;
-            }
-            if (q) {
-              return (
-                m.itemName.toLowerCase().includes(q) ||
-                m.vendorName.toLowerCase().includes(q) ||
-                m.description.toLowerCase().includes(q) ||
-                m.category.toLowerCase().includes(q) ||
-                m.location.toLowerCase().includes(q)
-              );
-            }
-            return true;
+          const fallback = filterAndSortApprovedItems(approved, reviews, {
+            search,
+            category,
+            locationFilter,
+            sortBy,
+            page,
           });
-          const getRating = (item: MenuItem) => {
-            const revs = reviews.filter((r) => r.itemId === item.id);
-            if (revs.length > 0) {
-              return revs.reduce((sum, r) => sum + r.rating, 0) / revs.length;
-            }
-            return item.avgRating ?? 4.8;
-          };
-          filtered.sort((a, b) => {
-            if (sortBy === 'price_asc') return a.price - b.price;
-            if (sortBy === 'price_desc') return b.price - a.price;
-            if (sortBy === 'rating_desc') return getRating(b) - getRating(a);
-            if (a.vendorPlan === 'premium' && b.vendorPlan !== 'premium') return -1;
-            if (a.vendorPlan !== 'premium' && b.vendorPlan === 'premium') return 1;
-            return new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime();
-          });
-          const limit = 8;
-          const nextTotal = filtered.length;
-          const nextTotalPages = Math.max(1, Math.ceil(nextTotal / limit));
-          const safePage = Math.min(page, nextTotalPages);
-          const start = (safePage - 1) * limit;
-          setItems(filtered.slice(start, start + limit));
-          setTotal(nextTotal);
-          setTotalPages(nextTotalPages);
-          setCategoryCounts(counts);
-          const locs = approved.map((m) => m.location).filter(Boolean);
-          if (locs.length > 0) {
-            setServerLocations(Array.from(new Set([...LOCATIONS_LIST, ...locs])));
-          }
-        } else {
+          setItems(fallback.items);
+          setTotal(fallback.total);
+          setTotalPages(fallback.totalPages);
+          setCategoryCounts(fallback.categoryCounts);
+          setServerLocations(fallback.locations);
+        } else if (!hasRenderedItemsRef.current) {
           setFetchError(res.error || 'Could not load pizza menu items.');
         }
       }
       setIsLoading(false);
-    }, 140);
+    };
+
+    const delayMs = searchChanged ? 140 : 0;
+    const timer = setTimeout(() => {
+      void runFetch();
+    }, delayMs);
 
     return () => {
       active = false;
