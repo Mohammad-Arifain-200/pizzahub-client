@@ -52,7 +52,6 @@ export function HomePage() {
   const [activeCategoryFilter, setActiveCategoryFilter] = useState<'All' | PizzaCategory>('All');
 
   useEffect(() => {
-    void refreshPublicMenu();
     const onFocus = () => {
       if (document.visibilityState === 'visible') {
         void refreshPublicMenu();
@@ -94,14 +93,16 @@ export function HomePage() {
     dialItems.length > 0 ? Math.min(activeDialIdx, dialItems.length - 1) : 0;
   const activeHeroItem = dialItems[safeActiveDialIdx] ?? approvedItems[0];
 
-  // Preload dial images so turntable cross-dissolves never flash blank
+  // Preload active and next dial pizza images so transitions never flash blank
   useEffect(() => {
-    dialItems.forEach((item) => {
-      const src = resolveDialPizzaImage(item);
+    if (dialItems.length === 0) return;
+    const nextIdx = (safeActiveDialIdx + 1) % dialItems.length;
+    [dialItems[safeActiveDialIdx], dialItems[nextIdx]].forEach((item) => {
+      if (!item) return;
       const preloader = new Image();
-      preloader.src = src;
+      preloader.src = resolveDialPizzaImage(item);
     });
-  }, [dialItems]);
+  }, [dialItems, safeActiveDialIdx]);
 
   useEffect(() => {
     if (shouldReduceMotion || dialItems.length <= 1 || controlsHoverPaused) return;
@@ -872,6 +873,7 @@ export function HomePage() {
                       <img
                         src={resolveDialPizzaImage(item)}
                         alt={item.itemName}
+                        loading="lazy"
                         referrerPolicy="no-referrer"
                         className="w-full h-full object-cover transition-transform duration-300 group-hover:scale-105"
                       />
